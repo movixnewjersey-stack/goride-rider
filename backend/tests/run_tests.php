@@ -346,6 +346,8 @@ $base = GoRide\Api\Services\FCMService::buildMessage('tok', ['type' => 'x']);
 ok(!isset($base['message']['android']['notification']) && $base['message']['android']['priority'] === 'high', 'FCMService: sin alerta Android el mensaje del conductor no cambia');
 $withAlert = GoRide\Api\Services\FCMService::buildMessage('tok', ['type' => 'x'], null, ['title' => 'T', 'body' => 'B', 'channel_id' => 'c1']);
 ok($withAlert['message']['android']['notification'] === ['title' => 'T', 'body' => 'B', 'sound' => 'default', 'channel_id' => 'c1'] && $withAlert['message']['apns']['headers']['apns-push-type'] === 'background', 'FCMService: con alerta Android añade notification y no toca iOS');
+$both = GoRide\Api\Services\FCMService::buildMessage('tok', ['type' => 'x', 'notice_id' => 'n1'], ['title' => 'T', 'body' => 'B'], ['title' => 'T', 'body' => 'B', 'channel_id' => 'c1']);
+ok($both['message']['apns']['headers']['apns-push-type'] === 'alert' && $both['message']['apns']['payload']['aps']['alert']['title'] === 'T' && !isset($both['message']['apns']['payload']['aps']['content-available']) && $both['message']['android']['notification']['channel_id'] === 'c1', 'FCMService: con alerta iOS y Android el iPhone recibe alerta visible (apns alert) y Android su notification');
 
 echo "\n$pass pruebas correctas, $fail fallidas\n";
 exit($fail === 0 ? 0 : 1);

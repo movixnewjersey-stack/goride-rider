@@ -44,7 +44,8 @@ $goride_rider_push = static function (): \GoRideRider\Services\RiderPush {
                     return false;
                 }
 
-                return (new \GoRide\Api\Services\FCMService())->send($token, $data, null, $alert);
+                // 3.er parámetro: alerta visible en iPhone (APNs); 4.º: alerta visible en Android.
+                return (new \GoRide\Api\Services\FCMService())->send($token, $data, ['title' => $alert['title'], 'body' => $alert['body']], $alert);
             },
             static fn(int $bookingId): int => function_exists('goride_get_booking_user_id') ? (int) goride_get_booking_user_id($bookingId) : 0
         );

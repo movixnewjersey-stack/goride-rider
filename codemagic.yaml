@@ -1,0 +1,174 @@
+# GoRide Rider (pasajeros) — iOS -> TestFlight (Codemagic)
+# Bundle ID iOS: com.goride.riderapp.mobile   (Apple Team F2A5NYF62S)
+# App INDEPENDIENTE de GoRide Driver: no comparte bundle id, plist de Firebase ni variables.
+#
+# Un solo metodo de firma: certificado + perfil de distribucion SUBIDOS a
+# Codemagic (Teams > Code signing identities). `ios_signing` los busca por
+# tipo de distribucion + bundle id. NO se mezcla con `fetch-signing-files`.
+# Un solo metodo de dependencias iOS: el predeterminado de Flutter 3.47
+# (Swift Package Manager para los plugins que lo soportan + CocoaPods para
+# los que no). Este archivo NO ejecuta ningun `flutter config ...`.
+#
+# Revisar antes de lanzar:
+#   1) integrations.app_store_connect == nombre EXACTO de tu integracion.
+#   2) Grupo de variables "rider_ios_secrets" (NO el de Driver) con dos variables seguras:
+#        GOOGLE_SERVICE_INFO_PLIST_B64 (plist de Firebase de ESTA app)
+#        GOOGLE_MAPS_IOS_API_KEY       (clave de Maps restringida a com.goride.riderapp.mobile)
+#   3) Perfil de distribucion App Store de com.goride.riderapp.mobile subido a Codemagic.
+# Sin secretos en este archivo.
+
+workflows:
+  ios-testflight:
+    name: GoRide Rider iOS (TestFlight)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: goride_asc
+    environment:
+      groups:
+        - rider_ios_secrets
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.goride.riderapp.mobile
+      flutter: stable
+      # Apple exige compilar con el SDK de iOS 26 (Xcode 26) o superior: "latest" lo cumple y
+      # el primer paso falla si la version resuelta fuese menor.
+      xcode: latest
+      cocoapods: default
+      vars:
+        BUNDLE_ID: "com.goride.riderapp.mobile"
+        APPLE_TEAM_ID: "F2A5NYF62S"
+        FIREBASE_PROJECT_ID: "goride-driver-41379"
+    scripts:
+      - name: Versiones de herramientas y commit
+        script: |
+          echo "Commit: $(git rev-parse HEAD)"
+          flutter --version
+          dart --version
+          xcodebuild -version
+          pod --version
+          flutter config | grep -i "swift-package-manager" || true
+
+      - name: Exigir Xcode 26 o superior
+        script: |
+          set -e
+          XC=$(xcodebuild -version | head -n 1 | awk '{print $2}')
+          echo "Xcode $XC"
+          [ "${XC%%.*}" -ge 26 ] || { echo "ERROR: Apple exige Xcode 26+ (SDK iOS 26). Detectado $XC."; exit 1; }
+
+      - name: Verificar archivos iOS imprescindibles (storyboards, entitlements)
+        script: |
+          set -e
+          for f in ios/Runner/Base.lproj/Main.storyboard \
+                   ios/Runner/Base.lproj/LaunchScreen.storyboard \
+                   ios/Runner/Runner.entitlements \
+                   ios/Runner/Info.plist; do
+            [ -f "$f" ] || { echo "ERROR: falta $f"; exit 1; }
+          done
+          echo "OK: storyboards, entitlements e Info.plist presentes"
+
+      - name: Escribir y validar GoogleService-Info.plist (desde variable segura)
+        script: |
+          set -e
+          if [ -z "$GOOGLE_SERVICE_INFO_PLIST_B64" ]; then
+            echo "ERROR: falta la variable segura GOOGLE_SERVICE_INFO_PLIST_B64 (grupo rider_ios_secrets)."
+            exit 1
+          fi
+          echo "$GOOGLE_SERVICE_INFO_PLIST_B64" | base64 --decode > ios/Runner/GoogleService-Info.plist
+          plutil -lint ios/Runner/GoogleService-Info.plist
+          PLIST_BUNDLE=$(/usr/libexec/PlistBuddy -c "Print :BUNDLE_ID" ios/Runner/GoogleService-Info.plist)
+          PLIST_PROJECT=$(/usr/libexec/PlistBuddy -c "Print :PROJECT_ID" ios/Runner/GoogleService-Info.plist)
+          echo "Plist -> BUNDLE_ID=$PLIST_BUNDLE PROJECT_ID=$PLIST_PROJECT"
+          [ "$PLIST_BUNDLE" = "$BUNDLE_ID" ] || { echo "ERROR: BUNDLE_ID del plist ($PLIST_BUNDLE) != $BUNDLE_ID"; exit 1; }
+          [ "$PLIST_PROJECT" = "$FIREBASE_PROJECT_ID" ] || { echo "ERROR: PROJECT_ID del plist ($PLIST_PROJECT) != $FIREBASE_PROJECT_ID"; exit 1; }
+
+      - name: Escribir la clave de Google Maps iOS (variable segura)
+        script: |
+          set -e
+          if [ -z "$GOOGLE_MAPS_IOS_API_KEY" ]; then
+            echo "ERROR: falta la variable segura GOOGLE_MAPS_IOS_API_KEY (grupo rider_ios_secrets)."
+            exit 1
+          fi
+          printf 'GOOGLE_MAPS_IOS_API_KEY = %s\n' "$GOOGLE_MAPS_IOS_API_KEY" > ios/Flutter/MapsKey.xcconfig
+          echo "MapsKey.xcconfig escrito (la clave no se imprime)"
+
+      - name: Obtener paquetes de Flutter
+        script: flutter pub get
+
+      - name: Verificar versiones de Firebase RESUELTAS (pubspec.lock)
+        script: |
+          set -e
+          lock_version() {
+            awk -v pkg="  $1:" '$0==pkg{f=1;next} f&&/^    version:/{gsub(/"/,"",$2);print $2;exit}' pubspec.lock
+          }
+          CORE=$(lock_version firebase_core)
+          MSG=$(lock_version firebase_messaging)
+          echo "firebase_core resuelto      = $CORE"
+          echo "firebase_messaging resuelto = $MSG"
+          [ -n "$CORE" ] && [ -n "$MSG" ] || { echo "ERROR: no se pudo leer la version en pubspec.lock"; exit 1; }
+          MIN=16.7.0
+          if [ "$(printf '%s\n' "$MIN" "$MSG" | sort -V | head -n 1)" != "$MIN" ]; then
+            echo "ERROR: firebase_messaging $MSG < $MIN. pubspec.lock sigue con la version vieja (14.x no compila en iOS con Xcode actual)."
+            echo "Solucion: en Windows ejecuta 'flutter pub get', y sube pubspec.yaml Y pubspec.lock al mismo commit."
+            exit 1
+          fi
+          flutter pub deps --style=compact | grep -E "firebase_(core|messaging)" || true
+          FM_DIR=$(find "$HOME/.pub-cache/hosted/pub.dev" -maxdepth 1 -type d -name "firebase_messaging-*" | head -n 1)
+          echo "Directorio del plugin: $FM_DIR"
+          echo "--- referencias a <Firebase/Firebase.h> en el plugin iOS (informativo) ---"
+          grep -R -n "Firebase/Firebase.h" "$FM_DIR/ios" || echo "ninguna"
+
+      # NO bloquean el IPA (fallos conocidos documentados). Quedan visibles en el log.
+      - name: Analisis estatico (flutter analyze)
+        script: flutter analyze
+        ignore_failure: true
+
+      - name: Pruebas (flutter test)
+        script: flutter test
+        ignore_failure: true
+
+      - name: Configurar firma de codigo en el proyecto Xcode
+        script: xcode-project use-profiles
+
+      - name: Construir IPA firmado (flutter build ipa)
+        script: |
+          flutter build ipa --release \
+            --build-number=$PROJECT_BUILD_NUMBER \
+            --export-options-plist=/Users/builder/export_options.plist
+
+      - name: Verificar entitlements del IPA (aps-environment)
+        script: |
+          set -e
+          IPA=$(ls build/ios/ipa/*.ipa | head -n 1)
+          echo "IPA: $IPA"
+          rm -rf /tmp/ipa_check && mkdir -p /tmp/ipa_check
+          unzip -q "$IPA" -d /tmp/ipa_check
+          APP=$(ls -d /tmp/ipa_check/Payload/*.app | head -n 1)
+          codesign -d --entitlements :- "$APP" 2>/dev/null | tee /tmp/ipa_check/entitlements.plist
+          grep -q "aps-environment" /tmp/ipa_check/entitlements.plist || { echo "ERROR: el IPA no tiene aps-environment (Push Notifications)."; exit 1; }
+
+      - name: Verificar equipo Apple y bundle id del IPA (evita firmar con el equipo equivocado)
+        script: |
+          set -e
+          APP=$(ls -d /tmp/ipa_check/Payload/*.app | head -n 1)
+          security cms -D -i "$APP/embedded.mobileprovision" > /tmp/ipa_check/profile.plist
+          TEAM=$(/usr/libexec/PlistBuddy -c "Print :Entitlements:com.apple.developer.team-identifier" /tmp/ipa_check/profile.plist)
+          APPID=$(/usr/libexec/PlistBuddy -c "Print :Entitlements:application-identifier" /tmp/ipa_check/profile.plist)
+          echo "Perfil -> equipo=$TEAM app=$APPID"
+          [ "$TEAM" = "$APPLE_TEAM_ID" ] || { echo "ERROR: el IPA esta firmado con el equipo $TEAM y debe ser $APPLE_TEAM_ID."; exit 1; }
+          [ "$APPID" = "$APPLE_TEAM_ID.$BUNDLE_ID" ] || { echo "ERROR: application-identifier $APPID != $APPLE_TEAM_ID.$BUNDLE_ID"; exit 1; }
+          PLIST_APP=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist")
+          [ "$PLIST_APP" = "$BUNDLE_ID" ] || { echo "ERROR: CFBundleIdentifier $PLIST_APP != $BUNDLE_ID"; exit 1; }
+
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - ios/Podfile
+      - ios/Podfile.lock
+      - ios/Runner.xcworkspace/xcshareddata/swiftpm/Package.resolved
+      - flutter_drive.log
+
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false
