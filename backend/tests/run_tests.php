@@ -10,7 +10,7 @@ require __DIR__ . '/wp_stubs.php';
 foreach ([
     'Support/RiderException', 'Support/Geo', 'Support/QuoteToken', 'Support/TripState',
     'Services/ChbsGateway', 'Services/ChbsGatewayLive', 'Services/Settings', 'Services/ZoneGuard',
-    'Services/ChbsDataBuilder', 'Services/TripReader', 'Services/QuoteService', 'Services/BookingService',
+    'Services/ChbsDataBuilder', 'Services/TripReader', 'Services/QuoteService', 'Services/DemoMode', 'Services/BookingService',
     'Services/CancelService', 'Services/PlacesService', 'Services/RiderAuth', 'Services/RiderPush', 'Rest/RiderController',
 ] as $f) {
     require __DIR__ . '/../goride-rider-api/src/' . $f . '.php';
@@ -18,7 +18,7 @@ foreach ([
 require __DIR__ . '/fake_gateway.php';
 
 use GoRideRider\Rest\RiderController;
-use GoRideRider\Services\{BookingService, CancelService, QuoteService, RiderAuth, Settings, TripReader, ZoneGuard};
+use GoRideRider\Services\{DemoMode, BookingService, CancelService, QuoteService, RiderAuth, Settings, TripReader, ZoneGuard};
 use GoRideRider\Support\{Geo, QuoteToken, RiderException, TripState};
 
 $pass = 0; $fail = 0;
@@ -348,6 +348,62 @@ $withAlert = GoRide\Api\Services\FCMService::buildMessage('tok', ['type' => 'x']
 ok($withAlert['message']['android']['notification'] === ['title' => 'T', 'body' => 'B', 'sound' => 'default', 'channel_id' => 'c1'] && $withAlert['message']['apns']['headers']['apns-push-type'] === 'background', 'FCMService: con alerta Android añade notification y no toca iOS');
 $both = GoRide\Api\Services\FCMService::buildMessage('tok', ['type' => 'x', 'notice_id' => 'n1'], ['title' => 'T', 'body' => 'B'], ['title' => 'T', 'body' => 'B', 'channel_id' => 'c1']);
 ok($both['message']['apns']['headers']['apns-push-type'] === 'alert' && $both['message']['apns']['payload']['aps']['alert']['title'] === 'T' && !isset($both['message']['apns']['payload']['aps']['content-available']) && $both['message']['android']['notification']['channel_id'] === 'c1', 'FCMService: con alerta iOS y Android el iPhone recibe alerta visible (apns alert) y Android su notification');
+
+
+echo "== Modo demo (cuenta de revisión de Apple)\n";
+reset_world();
+$GLOBALS['__users'][9] = ['email' => 'apple@example.com', 'display' => 'Apple Review'];
+$GLOBALS['__users'][5] = ['email' => 'ana@example.com', 'display' => 'Ana'];
+$dg = new FakeGateway(); $ds = new Settings(); $dt = new QuoteToken('test-secret', 600); $dz = new ZoneGuard($dg);
+$dr = new TripReader(static fn(int $id): ?float => $dg->bookingTotal($id));
+$dcontact = static fn(int $u): array => ['first_name' => 'Ana', 'last_name' => 'P', 'email' => 'a@e.com', 'phone' => '+1973'];
+$demoId = 9;
+$demo = new \GoRideRider\Services\DemoMode(function () use (&$demoId): int { return $demoId; });
+$dq = new QuoteService($dg, $ds, $dt, $dz);
+$db = new BookingService($dg, $ds, $dt, $dz, $dr, $dcontact, $demo);
+$dc = new CancelService($dr, static fn(int $id, string $tok): bool => (rest_do_request((function () use ($id, $tok) { $x = new WP_REST_Request('POST', '/goride/v1/cancel'); $x->set_body_params(['booking_id' => $id, 'token' => $tok]); return $x; })()))->get_data()['ok'] ?? false);
+$postsBefore = $GLOBALS['__posts']; $metaBefore = $GLOBALS['__meta'];
+$quote = $dq->quote(9, $in(), 1_000_000);
+$r1 = $db->create(9, ['quote_id' => $quote['quote_id'], 'idempotency_key' => 'demo-key-0001'], 1_000_001);
+ok($dg->createCalls === 0, 'DEMO: no se llama a CHBS create (cero reservas reales)');
+ok($GLOBALS['__posts'] === $postsBefore && $GLOBALS['__meta'] === $metaBefore, 'DEMO: no se crea ningún post ni post meta (no hay hooks de despacho, FCM ni Telegram)');
+ok($GLOBALS['__rest_calls'] === [], 'DEMO: no se invoca ninguna ruta REST interna');
+ok($r1['trip']['booking_id'] === 2000000009 && $r1['trip']['status'] === 'searching' && $r1['replayed'] === false, 'DEMO: viaje simulado en búsqueda con id fuera del rango real');
+$rr = $db->create(9, ['quote_id' => $quote['quote_id'], 'idempotency_key' => 'demo-key-0001'], 1_000_002);
+ok($rr['replayed'] === true, 'DEMO: reintento idempotente');
+throwsCode(fn() => $db->create(9, ['quote_id' => $quote['quote_id'], 'idempotency_key' => 'demo-key-0002'], 1_000_003), 'ACTIVE_TRIP_EXISTS', 'DEMO: un solo viaje activo');
+$st = fn(int $t) => $demo->get(9, 2000000009, true, 1_000_001 + $t);
+ok($st(0)['status'] === 'searching' && $st(0)['driver'] === null, 'DEMO: t=0 buscando');
+ok($st(10)['status'] === 'driver_assigned' && $st(10)['driver']['first_name'] === 'Conductor Demo' && $st(10)['driver_location'] !== null, 'DEMO: t=10 conductor asignado con ubicación');
+ok($st(35)['status'] === 'driver_arrived', 'DEMO: t=35 llegó');
+ok($st(60)['status'] === 'finished' && $st(60)['is_terminal'] === true, 'DEMO: t=60 finalizado');
+ok($demo->active(9, 1_000_001 + 60) === null && $demo->active(9, 1_000_001 + 10) !== null, 'DEMO: active solo mientras bloquea');
+$c1 = $demo->cancel(9, 2000000009, 1_000_001 + 10);
+ok($c1['trip']['status'] === 'cancelled' && $c1['already_cancelled'] === false && $demo->cancel(9, 2000000009, 1_000_001 + 11)['already_cancelled'] === true, 'DEMO: cancelar e idempotencia');
+ok($GLOBALS['__posts'] === $postsBefore && $GLOBALS['__meta'] === $metaBefore && $dg->createCalls === 0 && $GLOBALS['__rest_calls'] === [], 'DEMO: tras ver, cancelar y finalizar sigue sin tocar CHBS, post meta ni REST interna');
+// Otro usuario NO entra en modo demo: su reserva sigue siendo real.
+$q5 = $dq->quote(5, $in(), 1_000_000);
+$rb = $db->create(5, ['quote_id' => $q5['quote_id'], 'idempotency_key' => 'real-key-0001'], 1_000_001);
+ok($dg->createCalls === 1 && $rb['trip']['booking_id'] < DemoMode::BASE_ID, 'USUARIO NORMAL: la reserva sigue creándose en CHBS con id real');
+throwsCode(fn() => $demo->get(5, 2000000009, true, 1_000_010), 'TRIP_NOT_FOUND', 'USUARIO NORMAL: no puede ver el viaje demo');
+throwsCode(fn() => $demo->cancel(5, 2000000009, 1_000_010), 'TRIP_NOT_FOUND', 'USUARIO NORMAL: no puede cancelar el viaje demo');
+throwsCode(fn() => $demo->create(5, [], 'x', 1_000_010), 'TRIP_NOT_FOUND', 'USUARIO NORMAL: DemoMode::create rechaza usuarios no demo');
+$demoId = 0; // modo apagado (valor por defecto): nadie es demo
+ok(!$demo->isDemoUser(9) && !$demo->isDemoUser(0), 'APAGADO: sin GORIDE_RIDER_DEMO_USER_ID nadie es demo');
+$GLOBALS['__rest_calls'] = []; $dg->createCalls = 0; $demoId = 9;
+// Controlador: rutas HTTP
+$dctl = new RiderController(new RiderAuth(static fn(WP_REST_Request $r): int => ($r->get_header('authorization') === 'Bearer u9') ? 9 : 5), $dq, $db, $dc, $dr, $dg, $ds, null, null, $demo);
+$dreq = function (string $m_, array $p = [], string $tok = 'Bearer u9') { $r = new WP_REST_Request($m_); $r->params = $p; $r->headers['authorization'] = $tok; return $r; };
+$dres = $dctl->run($dreq('GET'), 'active'); ok($dres->status === 200 && $dres->data['data']['trip'] === null, 'HTTP DEMO: active vacío tras cancelar');
+$dq2 = $dq->quote(9, $in(), time());
+$dres = $dctl->run($dreq('POST', ['quote_id' => $dq2['quote_id'], 'idempotency_key' => 'demo-key-0003']), 'book');
+ok($dres->status === 201 && $dres->data['data']['trip']['booking_id'] === 2000000009 && $dg->createCalls === 0, 'HTTP DEMO: reserva => 201 simulada, sin CHBS');
+$dreq9 = $dreq('GET'); $dreq9->params['id'] = '2000000009';
+ok($dctl->run($dreq9, 'trip')->status === 200 && $dctl->run($dreq9, 'driver')->status === 200, 'HTTP DEMO: trip y driver');
+$dres = $dctl->run($dreq9, 'chatToken'); ok($dres->status === 503 && $dres->data['code'] === 'CHAT_TOKEN_UNAVAILABLE', 'HTTP DEMO: sin chat real (503 controlado)');
+$dreq5 = $dreq('GET', [], 'Bearer u5'); $dreq5->params['id'] = '2000000009';
+ok($dctl->run($dreq5, 'trip')->status === 404 && $dctl->run($dreq5, 'cancel')->status === 404 && $dctl->run($dreq5, 'chatToken')->status === 404, 'HTTP USUARIO NORMAL: viaje demo => 404 (trip, cancel, chat-token)');
+$dres = $dctl->run($dreq9, 'cancel'); ok($dres->status === 200 && $dres->data['data']['trip']['status'] === 'cancelled' && $GLOBALS['__rest_calls'] === [], 'HTTP DEMO: cancelar sin llamar a /goride/v1/cancel');
 
 echo "\n$pass pruebas correctas, $fail fallidas\n";
 exit($fail === 0 ? 0 : 1);

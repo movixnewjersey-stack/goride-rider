@@ -30,7 +30,8 @@ final class BookingService
         private readonly QuoteToken $tokens,
         private readonly ZoneGuard $zones,
         private readonly TripReader $reader,
-        callable $contactResolver
+        callable $contactResolver,
+        private readonly ?DemoMode $demo = null
     ) {
         $this->contactResolver = $contactResolver;
     }
@@ -51,6 +52,11 @@ final class BookingService
         }
         $quoteId = (string) ($input['quote_id'] ?? '');
         $idem = hash('sha256', $userId . '|' . $key);
+
+        // Modo demo (solo la cuenta de prueba de Apple): viaje simulado, sin CHBS, sin despacho, sin avisos.
+        if ($this->demo !== null && $this->demo->isDemoUser($userId)) {
+            return $this->demo->create($userId, $this->tokens->verify($quoteId, $userId, $now), $idem, $now);
+        }
 
         // 1) Reintento de una solicitud ya completada: misma reserva.
         $existing = $this->findByIdem($idem, $userId);

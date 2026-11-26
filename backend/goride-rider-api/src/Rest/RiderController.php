@@ -6,6 +6,7 @@ namespace GoRideRider\Rest;
 
 use GoRideRider\Services\BookingService;
 use GoRideRider\Services\CancelService;
+use GoRideRider\Services\DemoMode;
 use GoRideRider\Services\ChbsGateway;
 use GoRideRider\Services\PlacesService;
 use GoRideRider\Services\QuoteService;
@@ -28,7 +29,8 @@ final class RiderController
         private readonly ChbsGateway $chbs,
         private readonly Settings $settings,
         private readonly ?PlacesService $places = null,
-        private readonly ?RiderPush $push = null
+        private readonly ?RiderPush $push = null,
+        private readonly ?DemoMode $demo = null
     ) {
     }
 
@@ -178,6 +180,9 @@ final class RiderController
     /** @return array<string,mixed> */
     private function doActive(int $userId, \WP_REST_Request $r): array
     {
+        if ($this->demo !== null && $this->demo->isDemoUser($userId)) {
+            return ['data' => ['trip' => $this->demo->active($userId)]];
+        }
         $trip = $this->reader->findActiveFor($userId, true);
 
         return ['data' => ['trip' => $trip]];
@@ -200,6 +205,10 @@ final class RiderController
     /** @return array<string,mixed> */
     private function doChatToken(int $userId, \WP_REST_Request $r): array
     {
+        if (DemoMode::isDemoTripId((int) $r['id'])) {
+            $this->demo?->get($userId, (int) $r['id'], false); // 404 si no es el viaje demo del usuario demo
+            throw new RiderException('CHAT_TOKEN_UNAVAILABLE'); // el chat real no se usa en modo demo
+        }
         $trip = $this->owned($userId, $r, false);
         if ($trip['is_terminal'] && $trip['status'] === 'cancelled') {
             throw new RiderException('TRIP_NOT_FOUND');
@@ -219,6 +228,14 @@ final class RiderController
     /** @return array<string,mixed> */
     private function doCancel(int $userId, \WP_REST_Request $r): array
     {
+        if (DemoMode::isDemoTripId((int) $r['id'])) {
+            if ($this->demo === null) {
+                throw new RiderException('TRIP_NOT_FOUND');
+            }
+            $d = $this->demo->cancel($userId, (int) $r['id']);
+
+            return ['data' => ['trip' => $d['trip'], 'already_cancelled' => $d['already_cancelled']], '_message' => 'Viaje cancelado'];
+        }
         $res = $this->cancels->cancel($userId, (int) $r['id']);
 
         return ['data' => ['trip' => $res['trip'], 'already_cancelled' => $res['already_cancelled']], '_message' => 'Viaje cancelado'];
@@ -249,6 +266,13 @@ final class RiderController
     private function owned(int $userId, \WP_REST_Request $r, bool $withLocation = true): array
     {
         $id = (int) $r['id'];
+        if (DemoMode::isDemoTripId($id)) {
+            if ($this->demo === null) {
+                throw new RiderException('TRIP_NOT_FOUND');
+            }
+
+            return $this->demo->get($userId, $id, $withLocation);
+        }
         if (!$this->reader->isOwner($id, $userId)) {
             throw new RiderException('TRIP_NOT_FOUND');
         }

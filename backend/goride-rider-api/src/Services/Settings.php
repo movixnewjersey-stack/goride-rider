@@ -25,6 +25,12 @@ final class Settings
         return defined('GORIDE_RIDER_VEHICLE_ID') && (int) GORIDE_RIDER_VEHICLE_ID > 0 ? (int) GORIDE_RIDER_VEHICLE_ID : null;
     }
 
+    /** Cuenta demo de la revisión de Apple: define('GORIDE_RIDER_DEMO_USER_ID', 123); 0/ausente = modo demo apagado. */
+    public function demoUserId(): int
+    {
+        return defined('GORIDE_RIDER_DEMO_USER_ID') ? max(0, (int) GORIDE_RIDER_DEMO_USER_ID) : 0;
+    }
+
     public function maxPassengers(): int
     {
         return defined('GORIDE_RIDER_MAX_PASSENGERS') ? max(1, (int) GORIDE_RIDER_MAX_PASSENGERS) : 4;

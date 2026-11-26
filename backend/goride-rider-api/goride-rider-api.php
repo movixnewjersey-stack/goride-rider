@@ -23,7 +23,7 @@ define('GORIDE_RIDER_API_DIR', __DIR__);
 foreach ([
     'Support/RiderException', 'Support/Geo', 'Support/QuoteToken', 'Support/TripState',
     'Services/ChbsGateway', 'Services/ChbsGatewayLive', 'Services/Settings', 'Services/ZoneGuard',
-    'Services/ChbsDataBuilder', 'Services/TripReader', 'Services/QuoteService', 'Services/BookingService',
+    'Services/ChbsDataBuilder', 'Services/TripReader', 'Services/QuoteService', 'Services/DemoMode', 'Services/BookingService',
     'Services/CancelService', 'Services/PlacesService', 'Services/RiderAuth', 'Services/RiderPush', 'Rest/RiderController',
 ] as $goride_rider_file) {
     require_once __DIR__ . '/src/' . $goride_rider_file . '.php';
@@ -83,6 +83,8 @@ add_action('rest_api_init', static function () use ($goride_rider_push): void {
     $zones = new \GoRideRider\Services\ZoneGuard($chbs);
     $reader = new \GoRideRider\Services\TripReader(static fn(int $id): ?float => $chbs->bookingTotal($id));
 
+    $demo = new \GoRideRider\Services\DemoMode(static fn(): int => $settings->demoUserId());
+
     $contact = static function (int $userId): array {
         $u = get_userdata($userId);
         if (!$u) {
@@ -116,7 +118,7 @@ add_action('rest_api_init', static function () use ($goride_rider_push): void {
     (new \GoRideRider\Rest\RiderController(
         new \GoRideRider\Services\RiderAuth(),
         new \GoRideRider\Services\QuoteService($chbs, $settings, $tokens, $zones),
-        new \GoRideRider\Services\BookingService($chbs, $settings, $tokens, $zones, $reader, $contact),
+        new \GoRideRider\Services\BookingService($chbs, $settings, $tokens, $zones, $reader, $contact, $demo),
         new \GoRideRider\Services\CancelService($reader, $cancelExecutor),
         $reader,
         $chbs,
@@ -135,6 +137,7 @@ add_action('rest_api_init', static function () use ($goride_rider_push): void {
             $chbs,
             $settings
         ),
-        $goride_rider_push()
+        $goride_rider_push(),
+        $demo
     ))->register();
 });
