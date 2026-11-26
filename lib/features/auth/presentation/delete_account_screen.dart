@@ -67,10 +67,11 @@ class _DeleteAccountScreenState extends ConsumerState<DeleteAccountScreen> {
     if (!mounted) {
       return;
     }
+    // El navigator se toma ANTES de cualquier await (sin usar BuildContext tras una espera).
+    final navigator = Navigator.of(context);
     ref.read(activeTripControllerProvider.notifier).clear();
     ref.read(requestControllerProvider.notifier).reset();
     await ref.read(pushServiceProvider).stop(unregister: true);
-    final navigator = Navigator.of(context);
     await ref.read(sessionControllerProvider.notifier).signOut();
     if (navigator.mounted && navigator.canPop()) {
       navigator.pop();

@@ -48,8 +48,14 @@ class ApiClient {
     bool expireSessionOn401 = true,
   }) {
     // El servidor (Mod_Security) exige Content-Type JSON con cuerpo explícito.
-    return _send('POST', path,
-        body: body ?? <String, dynamic>{}, headers: headers, auth: auth, expireSessionOn401: expireSessionOn401);
+    return _send(
+      'POST',
+      path,
+      body: body ?? <String, dynamic>{},
+      headers: headers,
+      auth: auth,
+      expireSessionOn401: expireSessionOn401,
+    );
   }
 
   Future<Map<String, dynamic>> _send(

@@ -118,14 +118,13 @@ workflows:
           echo "--- referencias a <Firebase/Firebase.h> en el plugin iOS (informativo) ---"
           grep -R -n "Firebase/Firebase.h" "$FM_DIR/ios" || echo "ninguna"
 
-      # NO bloquean el IPA (fallos conocidos documentados). Quedan visibles en el log.
+      # Errores y advertencias de analyze y cualquier prueba fallida DETIENEN el build.
+      # Los mensajes informativos (info) se muestran en el log pero no lo detienen.
       - name: Analisis estatico (flutter analyze)
-        script: flutter analyze
-        ignore_failure: true
+        script: flutter analyze --no-fatal-infos
 
       - name: Pruebas (flutter test)
         script: flutter test
-        ignore_failure: true
 
       - name: Configurar firma de codigo en el proyecto Xcode
         script: xcode-project use-profiles
