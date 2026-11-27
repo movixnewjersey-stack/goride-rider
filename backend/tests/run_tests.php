@@ -10,7 +10,7 @@ require __DIR__ . '/wp_stubs.php';
 foreach ([
     'Support/RiderException', 'Support/Geo', 'Support/QuoteToken', 'Support/TripState',
     'Services/ChbsGateway', 'Services/ChbsGatewayLive', 'Services/Settings', 'Services/ZoneGuard',
-    'Services/ChbsDataBuilder', 'Services/TripReader', 'Services/QuoteService', 'Services/DemoMode', 'Services/BookingService',
+    'Services/ChbsDataBuilder', 'Services/TripReader', 'Services/QuoteService', 'Services/DemoMode', 'Services/ChatUnread', 'Services/BookingService',
     'Services/CancelService', 'Services/PlacesService', 'Services/RiderAuth', 'Services/RiderPush', 'Rest/RiderController',
 ] as $f) {
     require __DIR__ . '/../goride-rider-api/src/' . $f . '.php';
@@ -18,7 +18,7 @@ foreach ([
 require __DIR__ . '/fake_gateway.php';
 
 use GoRideRider\Rest\RiderController;
-use GoRideRider\Services\{DemoMode, BookingService, CancelService, QuoteService, RiderAuth, Settings, TripReader, ZoneGuard};
+use GoRideRider\Services\{ChatUnread, DemoMode, BookingService, CancelService, QuoteService, RiderAuth, Settings, TripReader, ZoneGuard};
 use GoRideRider\Support\{Geo, QuoteToken, RiderException, TripState};
 
 $pass = 0; $fail = 0;
@@ -255,7 +255,7 @@ echo "== Registro de rutas y aislamiento\n";
 $GLOBALS['__routes'] = [];
 $ctl->register();
 $paths = array_map(fn($r) => $r[0] . $r[1], $GLOBALS['__routes']);
-ok(count($paths) === 13, '13 rutas registradas');
+ok(count($paths) === 14, '14 rutas registradas');
 ok(count(array_unique(array_map(fn($r) => $r[0], $GLOBALS['__routes']))) === 1 && $GLOBALS['__routes'][0][0] === 'goride-rider/v1', 'solo namespace goride-rider/v1 (no toca goride/v1 ni goride/v2)');
 $src = '';
 foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(__DIR__ . '/../goride-rider-api')) as $f) { if ($f->isFile() && str_ends_with((string) $f, '.php')) { $src .= file_get_contents((string) $f); } }
@@ -404,6 +404,57 @@ $dres = $dctl->run($dreq9, 'chatToken'); ok($dres->status === 503 && $dres->data
 $dreq5 = $dreq('GET', [], 'Bearer u5'); $dreq5->params['id'] = '2000000009';
 ok($dctl->run($dreq5, 'trip')->status === 404 && $dctl->run($dreq5, 'cancel')->status === 404 && $dctl->run($dreq5, 'chatToken')->status === 404, 'HTTP USUARIO NORMAL: viaje demo => 404 (trip, cancel, chat-token)');
 $dres = $dctl->run($dreq9, 'cancel'); ok($dres->status === 200 && $dres->data['data']['trip']['status'] === 'cancelled' && $GLOBALS['__rest_calls'] === [], 'HTTP DEMO: cancelar sin llamar a /goride/v1/cancel');
+
+
+echo "== Mensajes no leídos del chat (servidor)\n";
+$GLOBALS['__msgs'] = [ // id => [booking, sender]
+    11 => [900, 'driver'], 12 => [900, 'client'], 13 => [900, 'driver'], 14 => [901, 'driver'], 15 => [900, 'driver'],
+];
+$cu = new ChatUnread(
+    static function (int $b, int $after): int { return count(array_filter($GLOBALS['__msgs'], static fn($m, $id) => $m[0] === $b && $m[1] === 'driver' && $id > $after, ARRAY_FILTER_USE_BOTH)); },
+    static function (int $b): int { $ids = array_keys(array_filter($GLOBALS['__msgs'], static fn($m) => $m[0] === $b)); return $ids ? max($ids) : 0; }
+);
+$GLOBALS['__users'][5]['meta'] = []; $GLOBALS['__users'][6]['meta'] = [];
+ok($cu->count(5, 900) === 3 && $cu->count(5, 901) === 1 && $cu->count(5, 777) === 0, 'UNREAD: cuenta solo mensajes del conductor, por reserva (no mezcla viajes)');
+ok($cu->markRead(5, 900, 13) === 1, 'UNREAD: leer hasta el id 13 deja 1 (el 15)');
+ok($cu->markRead(5, 900, 11) === 1 && $cu->lastRead(5, 900) === 13, 'UNREAD: nunca retrocede');
+ok($cu->markRead(5, 900, 999999) === 0 && $cu->lastRead(5, 900) === 15, 'UNREAD: un id inventado se limita al último mensaje real');
+$GLOBALS['__msgs'][16] = [900, 'driver'];
+ok($cu->count(5, 900) === 1, 'UNREAD: un mensaje nuevo posterior sí cuenta (no queda oculto)');
+ok($cu->count(5, 901) === 1 && $cu->count(6, 900) === 4, 'UNREAD: el puntero es por pasajero y por reserva');
+// Persistencia en servidor: otra instancia (otro teléfono / app reabierta) ve lo mismo
+$cu2 = new ChatUnread(static fn(int $b, int $a): int => 0, static fn(int $b): int => 16);
+ok($cu2->lastRead(5, 900) === 15, 'UNREAD: el puntero vive en el servidor (sobrevive a reabrir la app)');
+// HTTP
+reset_world();
+$GLOBALS['__users'][5] = ['email' => 'ana@example.com', 'display' => 'Ana', 'meta' => []];
+$GLOBALS['__users'][6] = ['email' => 'luis@example.com', 'display' => 'Luis', 'meta' => []];
+$ug = new FakeGateway(); $us = new Settings(); $ut = new QuoteToken('test-secret', 600); $uz = new ZoneGuard($ug);
+$ur = new TripReader(static fn(int $id): ?float => $ug->bookingTotal($id));
+$uq = new QuoteService($ug, $us, $ut, $uz);
+$ub = new BookingService($ug, $us, $ut, $uz, $ur, static fn(int $u): array => ['first_name' => 'Ana', 'last_name' => 'P', 'email' => 'a@e.com', 'phone' => '+1973']);
+$uc = new CancelService($ur, static fn(int $id, string $tok): bool => true);
+$uctl = new RiderController(new RiderAuth(static fn(WP_REST_Request $r): int => $r->get_header('authorization') === 'Bearer u6' ? 6 : 5), $uq, $ub, $uc, $ur, $ug, $us, null, null, null, $cu);
+$uq5 = $uq->quote(5, $in(), time());
+$trip = $ub->create(5, ['quote_id' => $uq5['quote_id'], 'idempotency_key' => 'unread-key-0001'], time());
+$bid = $trip['trip']['booking_id'];
+$GLOBALS['__msgs'] = [21 => [$bid, 'driver'], 22 => [$bid, 'driver'], 23 => [$bid, 'client']];
+$GLOBALS['__users'][5]['meta'] = [];
+$mk = function (int $uid, string $m = 'GET', array $p = []) { $r = new WP_REST_Request($m); $r->params = $p; $r->headers['authorization'] = 'Bearer u' . $uid; return $r; };
+$GLOBALS['__current_user'] = 5;
+$res = $uctl->run($mk(5, 'GET', ['id' => (string) $bid]), 'trip');
+ok($res->status === 200 && $res->data['data']['trip']['chat_unread'] === 2, 'HTTP: /trips/{id} incluye chat_unread = 2');
+$res = $uctl->run($mk(5, 'GET'), 'active');
+ok($res->data['data']['trip']['chat_unread'] === 2, 'HTTP: /trips/active incluye chat_unread');
+$res = $uctl->run($mk(5, 'POST', ['id' => (string) $bid, 'up_to_id' => 22]), 'chatRead');
+ok($res->status === 200 && $res->data['data']['chat_unread'] === 0, 'HTTP: POST chat/read deja 0');
+$GLOBALS['__msgs'][24] = [$bid, 'driver'];
+$res = $uctl->run($mk(5, 'GET', ['id' => (string) $bid]), 'trip');
+ok($res->data['data']['trip']['chat_unread'] === 1, 'HTTP: llega otro mensaje => vuelve a 1');
+$GLOBALS['__current_user'] = 6;
+$res = $uctl->run($mk(6, 'POST', ['id' => (string) $bid, 'up_to_id' => 24]), 'chatRead');
+ok($res->status === 404, 'HTTP: otro pasajero no puede marcar leído un viaje ajeno (404)');
+ok($cu->lastRead(5, $bid) === 22, 'HTTP: el puntero ajeno no cambió');
 
 echo "\n$pass pruebas correctas, $fail fallidas\n";
 exit($fail === 0 ? 0 : 1);

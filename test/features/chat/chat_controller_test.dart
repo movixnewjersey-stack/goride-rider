@@ -137,4 +137,38 @@ void main() {
     expect(entries().length, 51);
     expect(chat.fetchAfterIds, [0, 50]);
   });
+
+  group('mensajes no leídos (servidor)', () {
+    test('al leer el chat avisa al servidor hasta el último id y refresca el indicador', () async {
+      var refreshed = 0;
+      final c2 = ChatController(bookingId: 100, trips: trips, chat: chat, autoPoll: false, onMarkedRead: () => refreshed++);
+      chat.onFetch = (after) async => after == 0 ? [m(1, 'driver', 'hola'), m(2, 'driver', 'estoy afuera')] : [];
+      await c2.poll();
+      expect(trips.markReadCalls, [
+        [100, 2],
+      ]);
+      expect(refreshed, 1);
+      await c2.poll(); // sin mensajes nuevos: no vuelve a avisar
+      expect(trips.markReadCalls.length, 1);
+      c2.dispose();
+    });
+
+    test('si el aviso falla (sin red) no rompe el chat y se reintenta en la próxima lectura', () async {
+      final c2 = ChatController(bookingId: 100, trips: trips, chat: chat, autoPoll: false);
+      var fail = true;
+      trips.onMarkChatRead = (id, up) async {
+        if (fail) {
+          throw Exception('sin red');
+        }
+        return 0;
+      };
+      chat.onFetch = (after) async => after == 0 ? [m(7, 'driver', 'hola')] : [];
+      await c2.poll();
+      expect(c2.snapshot.ready, true);
+      fail = false;
+      await c2.poll();
+      expect(trips.markReadCalls.map((e) => e[1]), [7, 7]);
+      c2.dispose();
+    });
+  });
 }

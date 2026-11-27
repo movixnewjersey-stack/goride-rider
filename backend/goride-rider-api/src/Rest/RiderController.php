@@ -6,6 +6,7 @@ namespace GoRideRider\Rest;
 
 use GoRideRider\Services\BookingService;
 use GoRideRider\Services\CancelService;
+use GoRideRider\Services\ChatUnread;
 use GoRideRider\Services\DemoMode;
 use GoRideRider\Services\ChbsGateway;
 use GoRideRider\Services\PlacesService;
@@ -30,7 +31,8 @@ final class RiderController
         private readonly Settings $settings,
         private readonly ?PlacesService $places = null,
         private readonly ?RiderPush $push = null,
-        private readonly ?DemoMode $demo = null
+        private readonly ?DemoMode $demo = null,
+        private readonly ?ChatUnread $unread = null
     ) {
     }
 
@@ -49,6 +51,7 @@ final class RiderController
             ['/trips/(?P<id>\d+)', 'GET', 'trip', $id],
             ['/trips/(?P<id>\d+)/driver', 'GET', 'driver', $id],
             ['/trips/(?P<id>\d+)/chat-token', 'GET', 'chatToken', $id],
+            ['/trips/(?P<id>\d+)/chat/read', 'POST', 'chatRead', $id],
             ['/trips/(?P<id>\d+)/cancel', 'POST', 'cancel', $id],
             ['/push/token', 'POST', 'pushToken', []],
             ['/push/token/clear', 'POST', 'pushClear', []],
@@ -185,13 +188,43 @@ final class RiderController
         }
         $trip = $this->reader->findActiveFor($userId, true);
 
-        return ['data' => ['trip' => $trip]];
+        return ['data' => ['trip' => $trip === null ? null : $this->withUnread($userId, $trip)]];
     }
 
     /** @return array<string,mixed> */
     private function doTrip(int $userId, \WP_REST_Request $r): array
     {
-        return ['data' => ['trip' => $this->owned($userId, $r)]];
+        return ['data' => ['trip' => $this->withUnread($userId, $this->owned($userId, $r))]];
+    }
+
+    /**
+     * Añade `chat_unread` (mensajes del conductor sin leer) al viaje. Viaje demo o sin servicio: 0.
+     *
+     * @param array<string,mixed> $trip
+     * @return array<string,mixed>
+     */
+    private function withUnread(int $userId, array $trip): array
+    {
+        $id = (int) ($trip['booking_id'] ?? 0);
+        $trip['chat_unread'] = ($this->unread === null || $id <= 0 || DemoMode::isDemoTripId($id))
+            ? 0
+            : $this->unread->count($userId, $id);
+
+        return $trip;
+    }
+
+    /** @return array<string,mixed> */
+    private function doChatRead(int $userId, \WP_REST_Request $r): array
+    {
+        $trip = $this->owned($userId, $r, false); // 404 si el viaje no es de este pasajero
+        $id = (int) $trip['booking_id'];
+        if ($this->unread === null || DemoMode::isDemoTripId($id)) {
+            return ['data' => ['chat_unread' => 0]];
+        }
+        $this->rateLimit($userId, 'cr', 120, 600);
+        $b = $this->body($r);
+
+        return ['data' => ['chat_unread' => $this->unread->markRead($userId, $id, (int) ($b['up_to_id'] ?? 0))]];
     }
 
     /** @return array<string,mixed> */

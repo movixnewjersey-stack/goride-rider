@@ -132,6 +132,7 @@ class Trip extends Equatable {
     this.driverLocation,
     this.canCancel = false,
     this.isTerminal = false,
+    this.chatUnread = 0,
   });
 
   factory Trip.fromJson(Map<String, dynamic> j) {
@@ -150,6 +151,7 @@ class Trip extends Equatable {
           : null,
       canCancel: j['can_cancel'] == true,
       isTerminal: j['is_terminal'] == true,
+      chatUnread: _int(j['chat_unread']) ?? 0,
     );
   }
 
@@ -164,6 +166,9 @@ class Trip extends Equatable {
   final DriverLocation? driverLocation;
   final bool canCancel;
   final bool isTerminal;
+
+  /// Mensajes del conductor sin leer (lo calcula el servidor; sobrevive a cerrar la app).
+  final int chatUnread;
 
   bool get isLive => status.isLive;
 
@@ -185,6 +190,7 @@ class Trip extends Equatable {
         driverLocation,
         canCancel,
         isTerminal,
+        chatUnread,
       ];
 }
 

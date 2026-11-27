@@ -47,6 +47,8 @@ class FakeTripRepository implements TripRepository {
   Future<Trip> Function(int id)? onTrip;
   Future<CancelResult> Function(int id)? onCancel;
   Future<ChatCredentials> Function(int id)? onChatToken;
+  Future<int> Function(int id, int upToId)? onMarkChatRead;
+  final List<List<int>> markReadCalls = <List<int>>[];
 
   int quoteCalls = 0;
   int bookCalls = 0;
@@ -99,6 +101,12 @@ class FakeTripRepository implements TripRepository {
         (id) async => ChatCredentials(bookingId: id, token: 'tok', baseUrl: 'https://goride.website/wp-json/goride/v1'))(
       bookingId,
     );
+  }
+
+  @override
+  Future<int> markChatRead(int bookingId, int upToId) async {
+    markReadCalls.add(<int>[bookingId, upToId]);
+    return (onMarkChatRead ?? (id, up) async => 0)(bookingId, upToId);
   }
 }
 

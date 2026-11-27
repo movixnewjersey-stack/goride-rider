@@ -23,6 +23,17 @@ void main() {
     expect(t.isLive, true);
   });
 
+  test('chat_unread viene del servidor (por defecto 0 si falta)', () {
+    const base = <String, dynamic>{
+      'booking_id': 1,
+      'status': 'driver_assigned',
+      'pickup': {'lat': 1, 'lng': 2, 'address': 'a'},
+      'dropoff': {'lat': 3, 'lng': 4, 'address': 'b'},
+    };
+    expect(Trip.fromJson(<String, dynamic>{...base, 'chat_unread': 3}).chatUnread, 3);
+    expect(Trip.fromJson(base).chatUnread, 0);
+  });
+
   test('estados desconocidos no rompen la app', () {
     expect(TripStatus.parse('algo_nuevo'), TripStatus.unknown);
     expect(TripStatus.parse(null), TripStatus.unknown);

@@ -50,6 +50,7 @@ class ChatController extends StateNotifier<ChatState> {
     required ChatRepository chat,
     this.pollInterval = AppConfig.chatPollInterval,
     this.autoPoll = true,
+    this.onMarkedRead,
   })  : _trips = trips,
         _chat = chat,
         super(const ChatState());
@@ -62,6 +63,10 @@ class ChatController extends StateNotifier<ChatState> {
   final Duration pollInterval;
   final bool autoPoll;
 
+  /// Se llama tras avisar al servidor de que se leyó el chat (para refrescar el indicador del viaje).
+  final void Function()? onMarkedRead;
+
+  int _markedId = 0;
   ChatCredentials? _credentials;
   final Map<int, ChatMessage> _server = <int, ChatMessage>{};
   final List<_Pending> _pending = <_Pending>[];
@@ -122,6 +127,7 @@ class ChatController extends StateNotifier<ChatState> {
       if (mounted) {
         _credentialsRefreshed = false;
         _publish(ready: true, connectionLost: false, clearError: true);
+        await _markRead();
       }
     } on ApiException catch (e) {
       // Token rechazado: se pide uno nuevo una sola vez.
@@ -139,6 +145,20 @@ class ChatController extends StateNotifier<ChatState> {
     } finally {
       _polling = false;
     }
+  }
+
+  /// El chat está abierto y se están viendo los mensajes: el servidor guarda hasta dónde se leyó.
+  /// Si falla (sin red), se reintenta en la próxima lectura; nunca rompe el chat.
+  Future<void> _markRead() async {
+    if (_lastId <= _markedId) {
+      return;
+    }
+    final target = _lastId;
+    try {
+      await _trips.markChatRead(bookingId, target);
+      _markedId = target;
+      onMarkedRead?.call();
+    } catch (_) {}
   }
 
   /// El eco del servidor reemplaza al mensaje local equivalente (mismo texto).

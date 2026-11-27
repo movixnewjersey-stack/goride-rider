@@ -23,7 +23,7 @@ define('GORIDE_RIDER_API_DIR', __DIR__);
 foreach ([
     'Support/RiderException', 'Support/Geo', 'Support/QuoteToken', 'Support/TripState',
     'Services/ChbsGateway', 'Services/ChbsGatewayLive', 'Services/Settings', 'Services/ZoneGuard',
-    'Services/ChbsDataBuilder', 'Services/TripReader', 'Services/QuoteService', 'Services/DemoMode', 'Services/BookingService',
+    'Services/ChbsDataBuilder', 'Services/TripReader', 'Services/QuoteService', 'Services/DemoMode', 'Services/ChatUnread', 'Services/BookingService',
     'Services/CancelService', 'Services/PlacesService', 'Services/RiderAuth', 'Services/RiderPush', 'Rest/RiderController',
 ] as $goride_rider_file) {
     require_once __DIR__ . '/src/' . $goride_rider_file . '.php';
@@ -138,6 +138,24 @@ add_action('rest_api_init', static function () use ($goride_rider_push): void {
             $settings
         ),
         $goride_rider_push(),
-        $demo
+        $demo,
+        new \GoRideRider\Services\ChatUnread(
+            static function (int $bookingId, int $afterId): int {
+                global $wpdb;
+                $t = $wpdb->prefix . 'goride_messages';
+
+                return (int) $wpdb->get_var($wpdb->prepare(
+                    "SELECT COUNT(*) FROM $t WHERE booking_id=%d AND sender='driver' AND id>%d",
+                    $bookingId,
+                    $afterId
+                ));
+            },
+            static function (int $bookingId): int {
+                global $wpdb;
+                $t = $wpdb->prefix . 'goride_messages';
+
+                return (int) $wpdb->get_var($wpdb->prepare("SELECT MAX(id) FROM $t WHERE booking_id=%d", $bookingId));
+            }
+        )
     ))->register();
 });

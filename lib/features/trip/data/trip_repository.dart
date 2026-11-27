@@ -11,6 +11,9 @@ abstract class TripRepository {
   Future<Trip> trip(int bookingId);
   Future<CancelResult> cancel(int bookingId);
   Future<ChatCredentials> chatToken(int bookingId);
+
+  /// Marca como leídos los mensajes del conductor hasta [upToId]; devuelve los que quedan sin leer.
+  Future<int> markChatRead(int bookingId, int upToId);
 }
 
 class ApiTripRepository implements TripRepository {
@@ -79,5 +82,12 @@ class ApiTripRepository implements TripRepository {
       throw const ApiException(code: 'CHAT_TOKEN_UNAVAILABLE', message: 'El chat no está disponible por ahora.');
     }
     return ChatCredentials.fromJson(d);
+  }
+
+  @override
+  Future<int> markChatRead(int bookingId, int upToId) async {
+    final d = await _api.post('$_p/trips/$bookingId/chat/read', body: <String, dynamic>{'up_to_id': upToId});
+    final n = d['chat_unread'];
+    return n is num ? n.toInt() : 0;
   }
 }
