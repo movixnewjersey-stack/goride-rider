@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -48,6 +49,16 @@ class FirebasePushGateway implements PushGateway {
       return null;
     }
     try {
+      if (Platform.isIOS) {
+        // En iPhone el token FCM solo existe cuando Apple ya entregó el token APNs.
+        // Pedirlo antes falla («apns-token-not-set») y la app se quedaba sin avisos.
+        for (var i = 0; i < 12; i++) {
+          if ((await FirebaseMessaging.instance.getAPNSToken()) != null) {
+            break;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+        }
+      }
       return await FirebaseMessaging.instance.getToken();
     } catch (_) {
       return null;
