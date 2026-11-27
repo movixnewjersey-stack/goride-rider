@@ -41,7 +41,7 @@ final class RiderPush
      * @param callable(string,array<string,string>,array<string,string>):bool $sender    envía un push (token, data, alerta Android)
      * @param callable(int):int                                              $userResolver booking_id => user_id del pasajero (0 si no hay)
      */
-    public function __construct(callable $sender, callable $userResolver)
+    public function __construct(callable $sender, callable $userResolver, private readonly ?PushDiagnostics $diag = null)
     {
         $this->sender = $sender;
         $this->userResolver = $userResolver;
@@ -114,11 +114,15 @@ final class RiderPush
         }
         $once = '_goride_rider_push_' . $event;
         if (get_post_meta($bookingId, $once, true) !== '') {
+            $this->diag?->note($event, 0, 'OMITIDO: ya se avisó este evento para la reserva ' . $bookingId);
+
             return false; // ya avisado: evita duplicados si el estado se reescribe
         }
         $userId = (int) ($this->userResolver)($bookingId);
         $token = $userId > 0 ? (string) get_user_meta($userId, self::META_TOKEN, true) : '';
         if ($token === '') {
+            $this->diag?->note($event, $userId, $userId > 0 ? 'OMITIDO: el pasajero no tiene token FCM guardado' : 'OMITIDO: no se encontró el pasajero de la reserva ' . $bookingId);
+
             return false;
         }
         $lang = self::normalizeLang((string) get_user_meta($userId, self::META_LANG, true));
@@ -129,7 +133,7 @@ final class RiderPush
             'type' => $event,
             'booking_id' => (string) $bookingId,
             'notice_id' => $event . '-' . $bookingId,
-        ], $title, $body);
+        ], $title, $body, $userId);
     }
 
     public function notifyChat(int $bookingId, string $message, int $messageId): bool
@@ -140,6 +144,8 @@ final class RiderPush
         $userId = (int) ($this->userResolver)($bookingId);
         $token = $userId > 0 ? (string) get_user_meta($userId, self::META_TOKEN, true) : '';
         if ($token === '') {
+            $this->diag?->note('chat_message', $userId, $userId > 0 ? 'OMITIDO: el pasajero no tiene token FCM guardado' : 'OMITIDO: no se encontró el pasajero de la reserva ' . $bookingId);
+
             return false;
         }
         $lang = self::normalizeLang((string) get_user_meta($userId, self::META_LANG, true));
@@ -152,7 +158,20 @@ final class RiderPush
             'booking_id' => (string) $bookingId,
             'message_id' => (string) $messageId,
             'notice_id' => 'chat-' . $bookingId . '-' . $messageId,
-        ], $title, $body);
+        ], $title, $body, $userId);
+    }
+
+    /** Aviso de prueba al propio token del usuario (página «Herramientas > GoRide Push»). */
+    public function sendTest(int $userId): bool
+    {
+        $token = $userId > 0 ? (string) get_user_meta($userId, self::META_TOKEN, true) : '';
+        if ($token === '') {
+            $this->diag?->note('admin_test', $userId, 'OMITIDO: el usuario no tiene token FCM guardado');
+
+            return false;
+        }
+
+        return $this->push($token, ['type' => 'admin_test', 'notice_id' => 'admin-test-' . time()], 'Prueba GoRide', 'Si ves este aviso, las notificaciones push funcionan.', $userId);
     }
 
     /** @return array{0:string,1:string} */
@@ -175,14 +194,17 @@ final class RiderPush
     }
 
     /** @param array<string,string> $data */
-    private function push(string $token, array $data, string $title, string $body): bool
+    private function push(string $token, array $data, string $title, string $body, int $userId = 0): bool
     {
+        $this->diag?->begin((string) ($data['type'] ?? 'push'), $userId, $token);
         try {
-            return (bool) ($this->sender)($token, $data, ['title' => $title, 'body' => $body, 'channel_id' => self::CHANNEL_ID]);
+            $ok = (bool) ($this->sender)($token, $data, ['title' => $title, 'body' => $body, 'channel_id' => self::CHANNEL_ID]);
         } catch (\Throwable $e) {
             error_log('[GORIDE-RIDER] push envío: ' . $e->getMessage());
-
-            return false;
+            $ok = false;
         }
+        $this->diag?->finish($ok);
+
+        return $ok;
     }
 }

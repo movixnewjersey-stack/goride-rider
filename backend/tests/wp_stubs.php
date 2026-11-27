@@ -81,6 +81,7 @@ function get_posts(array $args): array
     return array_slice($out, 0, (int) ($args['numberposts'] ?? 5));
 }
 function add_option($n, $v = '', $d = '', $a = 'yes'): bool { if (array_key_exists($n, $GLOBALS['__options'])) { return false; } $GLOBALS['__options'][$n] = $v; return true; }
+function update_option($n, $v, $a = null) { $GLOBALS['__options'][$n] = $v; return true; }
 function get_option($n, $d = false) { return $GLOBALS['__options'][$n] ?? $d; }
 function delete_option($n): bool { unset($GLOBALS['__options'][$n]); return true; }
 function get_transient($k) { return $GLOBALS['__transients'][$k] ?? false; }

@@ -10,7 +10,7 @@ require __DIR__ . '/wp_stubs.php';
 foreach ([
     'Support/RiderException', 'Support/Geo', 'Support/QuoteToken', 'Support/TripState',
     'Services/ChbsGateway', 'Services/ChbsGatewayLive', 'Services/Settings', 'Services/ZoneGuard',
-    'Services/ChbsDataBuilder', 'Services/TripReader', 'Services/QuoteService', 'Services/DemoMode', 'Services/ChatUnread', 'Services/BookingService',
+    'Services/ChbsDataBuilder', 'Services/TripReader', 'Services/QuoteService', 'Services/DemoMode', 'Services/ChatUnread', 'Services/PushDiagnostics', 'Services/PushAdminPage', 'Services/BookingService',
     'Services/CancelService', 'Services/PlacesService', 'Services/RiderAuth', 'Services/RiderPush', 'Rest/RiderController',
 ] as $f) {
     require __DIR__ . '/../goride-rider-api/src/' . $f . '.php';
@@ -455,6 +455,51 @@ $GLOBALS['__current_user'] = 6;
 $res = $uctl->run($mk(6, 'POST', ['id' => (string) $bid, 'up_to_id' => 24]), 'chatRead');
 ok($res->status === 404, 'HTTP: otro pasajero no puede marcar leído un viaje ajeno (404)');
 ok($cu->lastRead(5, $bid) === 22, 'HTTP: el puntero ajeno no cambió');
+
+
+echo "== Registro técnico seguro de push\n";
+reset_world();
+$GLOBALS['__users'] = [7 => ['email' => 'a@x.com', 'display' => 'Ana', 'meta' => []], 9 => ['email' => 'c@x.com', 'display' => 'Cris', 'meta' => []]];
+$dg2 = new GoRideRider\Services\PushDiagnostics();
+$TOKD = str_repeat('z', 40) . ':APA91b-SECRETO_NO_LOGUEAR';
+$sentD = 0;
+$pushD = new GoRideRider\Services\RiderPush(
+    function (string $t, array $d, array $a) use (&$sentD, $dg2, $TOKD): bool {
+        $sentD++;
+        // Simula la respuesta de FCM que vería 'http_api_debug' (incluso con el token dentro del texto del error).
+        $dg2->onHttp(['response' => ['code' => 403], 'body' => json_encode(['error' => ['status' => 'PERMISSION_DENIED', 'message' => 'SenderId mismatch for ' . $TOKD]])], 'response', 'Requests', [], 'https://fcm.googleapis.com/v1/projects/otro-proyecto/messages:send');
+        return false;
+    },
+    static fn(int $b): int => $b === 900 ? 7 : ($b === 901 ? 9 : 0),
+    $dg2
+);
+$pushD->saveToken(7, $TOKD, 'es');
+$pushD->notifyChat(900, 'Hola, ya llegué', 55);
+$e = $dg2->entries(); $last = end($e);
+ok($sentD === 1 && $last['event'] === 'chat_message' && $last['user_id'] === 7, 'DIAG: registra evento y usuario destinatario');
+ok($last['token'] === 'presente (' . strlen($TOKD) . ' caracteres)', 'DIAG: token presente, sin imprimirlo');
+ok($last['project'] === 'otro-proyecto' && $last['http'] === 403 && $last['fcm_code'] === 'PERMISSION_DENIED', 'DIAG: proyecto, HTTP y código de FCM');
+ok(str_contains($last['fcm_message'], '[token]') && !str_contains(json_encode($dg2->entries()), $TOKD), 'DIAG: el token NUNCA queda en el registro (ni dentro del mensaje de FCM)');
+ok(str_starts_with($last['state'], 'FALLÓ'), 'DIAG: estado final FALLÓ cuando FCM rechaza');
+$pushD->notifyChat(901, 'hola', 56); // usuario 9 sin token
+$e = $dg2->entries(); $last = end($e);
+ok($last['user_id'] === 9 && str_contains($last['state'], 'sin token') === false && str_contains($last['state'], 'no tiene token'), 'DIAG: omitido porque el pasajero no tiene token');
+$pushD->notifyChat(999, 'hola', 57); // reserva sin pasajero
+$e = $dg2->entries(); $last = end($e);
+ok(str_contains($last['state'], 'no se encontró el pasajero'), 'DIAG: omitido porque no se halló al pasajero de la reserva');
+$okD = new GoRideRider\Services\RiderPush(function (): bool { return true; }, static fn(int $b): int => 7, $dg2);
+$GLOBALS['__users'][7]['meta']['goride_rider_fcm_token'] = $TOKD;
+ok($okD->sendTest(7) === true, 'DIAG: sendTest envía al token del usuario');
+$e = $dg2->entries(); $last = end($e);
+ok($last['event'] === 'admin_test' && str_starts_with($last['state'], 'ENVIADO'), 'DIAG: estado final ENVIADO');
+ok($okD->sendTest(9) === false, 'DIAG: sendTest sin token no envía nada');
+for ($i = 0; $i < 60; $i++) { $dg2->note('x', 1, 'n' . $i); }
+ok(count($dg2->entries()) === 40, 'DIAG: el registro conserva solo las últimas 40 entradas');
+$GLOBALS['__options'] = [];
+$other = new GoRideRider\Services\PushDiagnostics();
+$other->onHttp(['response' => ['code' => 200], 'body' => '{}'], 'response', 'Requests', [], 'https://fcm.googleapis.com/v1/projects/p/messages:send');
+$other->onHttp(['response' => ['code' => 200], 'body' => '{}'], 'response', 'Requests', [], 'https://ejemplo.com/otra');
+ok($other->entries() === [], 'DIAG: sin envío en curso, las llamadas HTTP ajenas se ignoran');
 
 echo "\n$pass pruebas correctas, $fail fallidas\n";
 exit($fail === 0 ? 0 : 1);

@@ -23,7 +23,7 @@ define('GORIDE_RIDER_API_DIR', __DIR__);
 foreach ([
     'Support/RiderException', 'Support/Geo', 'Support/QuoteToken', 'Support/TripState',
     'Services/ChbsGateway', 'Services/ChbsGatewayLive', 'Services/Settings', 'Services/ZoneGuard',
-    'Services/ChbsDataBuilder', 'Services/TripReader', 'Services/QuoteService', 'Services/DemoMode', 'Services/ChatUnread', 'Services/BookingService',
+    'Services/ChbsDataBuilder', 'Services/TripReader', 'Services/QuoteService', 'Services/DemoMode', 'Services/ChatUnread', 'Services/PushDiagnostics', 'Services/PushAdminPage', 'Services/BookingService',
     'Services/CancelService', 'Services/PlacesService', 'Services/RiderAuth', 'Services/RiderPush', 'Rest/RiderController',
 ] as $goride_rider_file) {
     require_once __DIR__ . '/src/' . $goride_rider_file . '.php';
@@ -35,7 +35,10 @@ unset($goride_rider_file);
  * _goride_live_status y, si goride-live lo emite, goride_chat_message_inserted).
  * No modifica ninguna lógica existente; si algo falla, solo se registra.
  */
-$goride_rider_push = static function (): \GoRideRider\Services\RiderPush {
+$goride_rider_diag = new \GoRideRider\Services\PushDiagnostics();
+add_action('http_api_debug', [$goride_rider_diag, 'onHttp'], 10, 5);
+
+$goride_rider_push = static function () use ($goride_rider_diag): \GoRideRider\Services\RiderPush {
     static $instance = null;
     if ($instance === null) {
         $instance = new \GoRideRider\Services\RiderPush(
@@ -47,7 +50,8 @@ $goride_rider_push = static function (): \GoRideRider\Services\RiderPush {
                 // 3.er parámetro: alerta visible en iPhone (APNs); 4.º: alerta visible en Android.
                 return (new \GoRide\Api\Services\FCMService())->send($token, $data, ['title' => $alert['title'], 'body' => $alert['body']], $alert);
             },
-            static fn(int $bookingId): int => function_exists('goride_get_booking_user_id') ? (int) goride_get_booking_user_id($bookingId) : 0
+            static fn(int $bookingId): int => function_exists('goride_get_booking_user_id') ? (int) goride_get_booking_user_id($bookingId) : 0,
+            $goride_rider_diag
         );
     }
 
@@ -75,6 +79,8 @@ foreach (['added_user_meta', 'updated_user_meta'] as $goride_rider_hook) {
     }, 10, 3);
 }
 unset($goride_rider_hook);
+
+(new \GoRideRider\Services\PushAdminPage($goride_rider_diag, $goride_rider_push))->register();
 
 add_action('rest_api_init', static function () use ($goride_rider_push): void {
     $settings = new \GoRideRider\Services\Settings();
