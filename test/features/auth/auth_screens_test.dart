@@ -66,6 +66,7 @@ void main() {
       await tester.enterText(fields.at(2), 'ana@example.com');
       await tester.enterText(fields.at(3), '+19735550100');
       await tester.enterText(fields.at(4), 'secreto123');
+      await tester.enterText(fields.at(5), 'secreto123');
     }
 
     testWidgets('el consentimiento nace SIN marcar', (tester) async {
@@ -102,6 +103,68 @@ void main() {
       await tester.pump();
       expect(auth.registerCalls, 1);
       expect(auth.lastRegister!['terms'], true);
+    });
+
+    testWidgets('si las contraseñas no coinciden no se registra y se avisa', (tester) async {
+      final auth = FakeAuthRepository();
+      await tester.pumpWidget(host(const RegisterScreen(), auth));
+      await fill(tester);
+      await tester.enterText(find.byType(TextFormField).at(5), 'otra-clave-99');
+      await tester.ensureVisible(find.byType(Checkbox));
+      await tester.tap(find.byType(Checkbox));
+      await tester.pump();
+      await tester.ensureVisible(find.byKey(const Key('register_submit')));
+      await tester.tap(find.byKey(const Key('register_submit')));
+      await tester.pump();
+      expect(auth.registerCalls, 0);
+      expect(find.text('Las contraseñas no coinciden'), findsOneWidget);
+    });
+
+    testWidgets('confirmación vacía: se pide confirmar', (tester) async {
+      final auth = FakeAuthRepository();
+      await tester.pumpWidget(host(const RegisterScreen(), auth));
+      await fill(tester);
+      await tester.enterText(find.byType(TextFormField).at(5), '');
+      await tester.ensureVisible(find.byKey(const Key('register_submit')));
+      await tester.tap(find.byKey(const Key('register_submit')));
+      await tester.pump();
+      expect(auth.registerCalls, 0);
+      expect(find.text('Confirma tu contraseña'), findsOneWidget);
+    });
+
+    testWidgets('la confirmación NO se envía al servidor', (tester) async {
+      final auth = FakeAuthRepository();
+      await tester.pumpWidget(host(const RegisterScreen(), auth));
+      await fill(tester);
+      await tester.ensureVisible(find.byType(Checkbox));
+      await tester.tap(find.byType(Checkbox));
+      await tester.pump();
+      await tester.ensureVisible(find.byKey(const Key('register_submit')));
+      await tester.tap(find.byKey(const Key('register_submit')));
+      await tester.pump();
+      await tester.pump();
+      expect(auth.registerCalls, 1);
+      expect(auth.lastRegister!.keys, isNot(contains('confirm')));
+      expect(auth.lastRegister!.keys, isNot(contains('password_confirm')));
+    });
+
+    testWidgets('el ojo muestra y oculta cada contraseña por separado', (tester) async {
+      await tester.pumpWidget(host(const RegisterScreen(), FakeAuthRepository()));
+      bool obscured(Key k) => tester.widget<TextField>(find.descendant(of: find.byKey(k), matching: find.byType(TextField))).obscureText;
+      expect(obscured(const Key('register_password')), true);
+      expect(obscured(const Key('register_confirm')), true);
+      await tester.ensureVisible(find.byKey(const Key('toggle_password')));
+      await tester.tap(find.byKey(const Key('toggle_password')));
+      await tester.pump();
+      expect(obscured(const Key('register_password')), false);
+      expect(obscured(const Key('register_confirm')), true, reason: 'cada ojo controla solo su campo');
+      await tester.ensureVisible(find.byKey(const Key('toggle_confirm')));
+      await tester.tap(find.byKey(const Key('toggle_confirm')));
+      await tester.pump();
+      expect(obscured(const Key('register_confirm')), false);
+      await tester.tap(find.byKey(const Key('toggle_password')));
+      await tester.pump();
+      expect(obscured(const Key('register_password')), true);
     });
   });
 }

@@ -35,6 +35,7 @@ class _FakeGateway implements PushGateway {
   String? currentToken = 'tok-1';
   bool permissionAsked = false;
   bool deleted = false;
+  bool hangDelete = false;
   final StreamController<String> refresh = StreamController<String>.broadcast();
   final StreamController<PushNotice> foreground = StreamController<PushNotice>.broadcast();
 
@@ -54,7 +55,12 @@ class _FakeGateway implements PushGateway {
   Stream<PushNotice> get foregroundMessages => foreground.stream;
 
   @override
-  Future<void> deleteToken() async => deleted = true;
+  Future<void> deleteToken() async {
+    if (hangDelete) {
+      return Completer<void>().future; // nunca termina (Firebase colgado)
+    }
+    deleted = true;
+  }
 }
 
 PushService _service(_Adapter a, _FakeGateway g, {void Function(PushNotice)? onForeground, String lang = 'es'}) {
@@ -143,6 +149,34 @@ void main() {
     expect(a.requests.last.path, '/goride-rider/v1/push/token/clear');
     expect(g.deleted, true);
     expect(s.isActive, false);
+  });
+
+  test('stop(unregister) devuelve true si todo salió bien', () async {
+    final s = _service(_Adapter(), _FakeGateway());
+    await s.start();
+    expect(await s.stop(unregister: true), true);
+  });
+
+  test('stop(unregister) con Firebase colgado NO se cuelga: termina y devuelve false', () async {
+    final a = _Adapter();
+    final g = _FakeGateway()..hangDelete = true;
+    final dio = Dio(BaseOptions(baseUrl: 'https://example.test/wp-json'))..httpClientAdapter = a;
+    final s = PushService(
+      gateway: g,
+      api: ApiClient(dio: dio, readToken: () => 'bearer'),
+      language: () => 'es',
+      stopTimeout: const Duration(milliseconds: 50),
+    );
+    await s.start();
+    final ok = await s.stop(unregister: true).timeout(const Duration(seconds: 2));
+    expect(ok, false);
+    expect(s.isActive, false);
+  });
+
+  test('stop(unregister) con el servidor caído devuelve false y no lanza', () async {
+    final s = _service(_Adapter(status: 500), _FakeGateway());
+    await s.start();
+    expect(await s.stop(unregister: true), false);
   });
 
   test('stop sin unregister no toca el servidor', () async {

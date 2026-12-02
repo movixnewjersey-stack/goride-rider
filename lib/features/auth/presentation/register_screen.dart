@@ -20,6 +20,9 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   final _email = TextEditingController();
   final _phone = TextEditingController();
   final _password = TextEditingController();
+  final _confirm = TextEditingController();
+  bool _showPassword = false;
+  bool _showConfirm = false;
 
   // El consentimiento NACE sin marcar y solo lo cambia el usuario.
   bool _accepted = false;
@@ -34,6 +37,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     _email.dispose();
     _phone.dispose();
     _password.dispose();
+    _confirm.dispose();
     super.dispose();
   }
 
@@ -133,11 +137,47 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                 ),
                 const SizedBox(height: 16),
                 TextFormField(
+                  key: const Key('register_password'),
                   controller: _password,
                   enabled: !_busy,
-                  obscureText: true,
-                  decoration: const InputDecoration(labelText: 'Contraseña'),
+                  obscureText: !_showPassword,
+                  autofillHints: const [AutofillHints.newPassword],
+                  textInputAction: TextInputAction.next,
+                  decoration: InputDecoration(
+                    labelText: 'Contraseña',
+                    suffixIcon: IconButton(
+                      key: const Key('toggle_password'),
+                      tooltip: _showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña',
+                      icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility),
+                      onPressed: () => setState(() => _showPassword = !_showPassword),
+                    ),
+                  ),
                   validator: (v) => (v ?? '').length >= 8 ? null : 'Mínimo 8 caracteres',
+                ),
+                const SizedBox(height: 16),
+                TextFormField(
+                  key: const Key('register_confirm'),
+                  controller: _confirm,
+                  enabled: !_busy,
+                  obscureText: !_showConfirm,
+                  autofillHints: const [AutofillHints.newPassword],
+                  textInputAction: TextInputAction.done,
+                  decoration: InputDecoration(
+                    labelText: 'Confirmar contraseña',
+                    suffixIcon: IconButton(
+                      key: const Key('toggle_confirm'),
+                      tooltip: _showConfirm ? 'Ocultar confirmación' : 'Mostrar confirmación',
+                      icon: Icon(_showConfirm ? Icons.visibility_off : Icons.visibility),
+                      onPressed: () => setState(() => _showConfirm = !_showConfirm),
+                    ),
+                  ),
+                  // Solo validación local: la confirmación NUNCA se envía al servidor.
+                  validator: (v) {
+                    if ((v ?? '').isEmpty) {
+                      return 'Confirma tu contraseña';
+                    }
+                    return v == _password.text ? null : 'Las contraseñas no coinciden';
+                  },
                 ),
                 const SizedBox(height: 16),
                 TermsAcceptanceField(

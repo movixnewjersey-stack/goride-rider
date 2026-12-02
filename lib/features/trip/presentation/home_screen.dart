@@ -8,6 +8,8 @@ import '../../../core/api/api_exception.dart';
 import '../../../core/config/app_config.dart';
 import '../../../core/location/location_service.dart';
 import '../../../core/providers.dart';
+import '../../../core/push/push_notice.dart' show rootMessengerKey;
+import '../../auth/application/logout_service.dart';
 import '../../auth/presentation/delete_account_screen.dart';
 import '../../places/presentation/place_search_screen.dart';
 import '../application/request_controller.dart';
@@ -150,12 +152,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     };
   }
 
+  bool _signingOut = false;
+
   Future<void> _signOut() async {
-    ref.read(activeTripControllerProvider.notifier).clear();
-    ref.read(requestControllerProvider.notifier).reset();
-    // Antes de borrar la sesión: quita este teléfono de los avisos de esta cuenta.
-    await ref.read(pushServiceProvider).stop(unregister: true);
-    await ref.read(sessionControllerProvider.notifier).signOut();
+    if (_signingOut) {
+      return;
+    }
+    setState(() => _signingOut = true);
+    // La sesión local siempre se cierra; el indicador desaparece al volver al inicio de sesión.
+    final clean = await ref.read(logoutServiceProvider).logout();
+    if (!clean) {
+      rootMessengerKey.currentState?.showSnackBar(const SnackBar(
+        content: Text('Cerraste sesión, pero no se pudo desvincular este teléfono de los avisos. Inicia sesión y vuelve a cerrarla con conexión si quieres evitarlo.'),
+        duration: Duration(seconds: 6),
+      ));
+    }
+    if (mounted) {
+      setState(() => _signingOut = false);
+    }
   }
 
   @override
@@ -199,6 +213,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   tooltip: 'Menú',
                   icon: const CircleAvatar(child: Icon(Icons.menu)),
                   onSelected: (v) {
+                    if (_signingOut) {
+                      return;
+                    }
                     if (v == 'logout') {
                       _signOut();
                     } else if (v == 'delete') {
@@ -228,6 +245,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               onPickDropoff: () => _pickPlace(pickup: false),
             ),
           ),
+          if (_signingOut)
+            const Positioned.fill(
+              child: ColoredBox(
+                key: Key('signing_out'),
+                color: Color(0x99000000),
+                child: Center(child: CircularProgressIndicator()),
+              ),
+            ),
         ],
       ),
     );

@@ -15,6 +15,7 @@ class PushService {
     required ApiClient api,
     required String Function() language,
     void Function(PushNotice notice)? onForegroundMessage,
+    this.stopTimeout = const Duration(seconds: 4),
   })  : _gateway = gateway,
         _api = api,
         _language = language,
@@ -24,6 +25,9 @@ class PushService {
   final ApiClient _api;
   final String Function() _language;
   final void Function(PushNotice notice)? _onForegroundMessage;
+
+  /// Tiempo máximo de cada paso de [stop]: un fallo de red o de Firebase no puede colgar el cierre de sesión.
+  final Duration stopTimeout;
 
   static const String _p = AppConfig.riderPrefix;
 
@@ -74,18 +78,34 @@ class PushService {
 
   /// Deja de escuchar. Con [unregister] también quita el token del servidor
   /// (hay que llamarlo ANTES de borrar la sesión, porque usa el Bearer).
-  Future<void> stop({bool unregister = false}) async {
+  ///
+  /// Devuelve `true` si todo salió bien (o no se pidió quitar el token) y `false` si el
+  /// servidor o Firebase no respondieron a tiempo. Nunca lanza ni se cuelga.
+  Future<bool> stop({bool unregister = false}) async {
     _active = false;
     _registered = false;
-    await _refreshSub?.cancel();
-    await _foregroundSub?.cancel();
+    final refreshSub = _refreshSub;
+    final foregroundSub = _foregroundSub;
     _refreshSub = null;
     _foregroundSub = null;
-    if (unregister) {
-      try {
-        await _api.post('$_p/push/token/clear');
-      } catch (_) {}
-      await _gateway.deleteToken();
+    await _quiet(() => refreshSub?.cancel());
+    await _quiet(() => foregroundSub?.cancel());
+    if (!unregister) {
+      return true;
+    }
+    final server = await _quiet(() => _api.post('$_p/push/token/clear'));
+    final phone = await _quiet(() => _gateway.deleteToken());
+
+    return server && phone;
+  }
+
+  /// Ejecuta [step] con tiempo límite; `false` si falló o tardó demasiado.
+  Future<bool> _quiet(Future<Object?>? Function() step) async {
+    try {
+      await (step() ?? Future<void>.value()).timeout(stopTimeout);
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 

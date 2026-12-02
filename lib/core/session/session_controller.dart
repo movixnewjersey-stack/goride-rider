@@ -55,8 +55,12 @@ class SessionController extends StateNotifier<SessionState> {
     }
   }
 
+  /// Siempre termina y siempre deja la sesión en «sin sesión»: si el almacén seguro falla o tarda,
+  /// igual se sale (al reabrir, una sesión que no se pudo borrar caduca por sí sola).
   Future<void> signOut() async {
-    await _storage.clear();
+    try {
+      await _storage.clear().timeout(const Duration(seconds: 3));
+    } catch (_) {}
     if (mounted) {
       state = const SessionState.unauthenticated();
     }
