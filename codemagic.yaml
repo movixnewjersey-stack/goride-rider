@@ -171,3 +171,63 @@ workflows:
       app_store_connect:
         auth: integration
         submit_to_testflight: false
+
+  android-play:
+    name: GoRide Rider Android (Google Play AAB)
+    instance_type: linux_x2
+    max_build_duration: 45
+    environment:
+      groups:
+        - rider_android_secrets   # GOOGLE_SERVICES_JSON_B64 (google-services.json de com.goride.rider)
+      android_signing:
+        - goride_rider_upload     # nombre de referencia del keystore subido a Codemagic
+      flutter: stable
+      java: 17
+      vars:
+        PACKAGE_NAME: "com.goride.rider"
+        REQUIRE_RELEASE_SIGNING: "true"
+    scripts:
+      - name: Versiones de herramientas y commit
+        script: |
+          flutter --version
+          java -version
+          git rev-parse HEAD
+
+      - name: Escribir y validar google-services.json (variable segura)
+        script: |
+          set -e
+          test -n "$GOOGLE_SERVICES_JSON_B64" || { echo "ERROR: falta GOOGLE_SERVICES_JSON_B64"; exit 1; }
+          echo "$GOOGLE_SERVICES_JSON_B64" | base64 --decode > android/app/google-services.json
+          python3 - <<'PY'
+          import json, sys
+          d = json.load(open("android/app/google-services.json"))
+          pk = [c["client_info"]["android_client_info"]["package_name"] for c in d["client"]]
+          print("project_id:", d["project_info"]["project_id"], "| paquetes:", pk)
+          if "com.goride.rider" not in pk:
+              sys.exit("ERROR: el google-services.json no es de com.goride.rider")
+          PY
+
+      - name: Obtener paquetes de Flutter
+        script: flutter pub get
+
+      - name: Analisis estatico (flutter analyze)
+        script: flutter analyze --no-fatal-infos
+
+      - name: Pruebas (flutter test)
+        script: flutter test
+
+      - name: Construir AAB firmado (flutter build appbundle)
+        script: flutter build appbundle --release --build-number=$PROJECT_BUILD_NUMBER
+
+      - name: Verificar que el AAB NO esta firmado con la llave de depuracion
+        script: |
+          set -e
+          AAB=$(ls build/app/outputs/bundle/release/*.aab | head -n 1)
+          keytool -printcert -jarfile "$AAB" | tee /tmp/aab_cert.txt
+          if grep -qi "Android Debug" /tmp/aab_cert.txt; then
+            echo "ERROR: el AAB esta firmado con la llave de depuracion."; exit 1
+          fi
+
+    artifacts:
+      - build/app/outputs/bundle/release/*.aab
+      - build/app/outputs/mapping/release/mapping.txt
