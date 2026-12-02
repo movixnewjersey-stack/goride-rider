@@ -7,7 +7,7 @@ import 'package:goride_rider_app/core/storage/session_storage.dart';
 import 'package:goride_rider_app/features/auth/application/logout_service.dart';
 
 class _ThrowingStorage extends MemorySessionStorage {
-  _ThrowingStorage(Session s) : super(s);
+  _ThrowingStorage(Session super.value);
 
   @override
   Future<void> clear() async => throw Exception('keychain no disponible');

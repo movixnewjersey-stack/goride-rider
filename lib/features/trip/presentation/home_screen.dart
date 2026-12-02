@@ -162,10 +162,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     // La sesión local siempre se cierra; el indicador desaparece al volver al inicio de sesión.
     final clean = await ref.read(logoutServiceProvider).logout();
     if (!clean) {
-      rootMessengerKey.currentState?.showSnackBar(const SnackBar(
-        content: Text('Cerraste sesión, pero no se pudo desvincular este teléfono de los avisos. Inicia sesión y vuelve a cerrarla con conexión si quieres evitarlo.'),
-        duration: Duration(seconds: 6),
-      ));
+      rootMessengerKey.currentState?.showSnackBar(
+        const SnackBar(
+          content: Text('Cerraste sesión, pero no se pudo desvincular este teléfono de los avisos. Inicia sesión y vuelve a cerrarla con conexión si quieres evitarlo.'),
+          duration: Duration(seconds: 6),
+        ),
+      );
     }
     if (mounted) {
       setState(() => _signingOut = false);

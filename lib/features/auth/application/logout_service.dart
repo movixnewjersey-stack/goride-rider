@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/providers.dart';
-import '../../trip/application/request_controller.dart';
 import '../../trip/application/trip_providers.dart';
 
 /// Cierra la sesión SIN poder quedarse colgado.

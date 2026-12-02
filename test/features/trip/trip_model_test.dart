@@ -27,10 +27,10 @@ void main() {
     const base = <String, dynamic>{
       'booking_id': 1,
       'status': 'driver_assigned',
-      'pickup': {'lat': 1, 'lng': 2, 'address': 'a'},
-      'dropoff': {'lat': 3, 'lng': 4, 'address': 'b'},
+      'pickup': <String, dynamic>{'lat': 1, 'lng': 2, 'address': 'a'},
+      'dropoff': <String, dynamic>{'lat': 3, 'lng': 4, 'address': 'b'},
     };
-    expect(Trip.fromJson(<String, dynamic>{...base, 'chat_unread': 3}).chatUnread, 3);
+    expect(Trip.fromJson(const <String, dynamic>{...base, 'chat_unread': 3}).chatUnread, 3);
     expect(Trip.fromJson(base).chatUnread, 0);
   });
 
