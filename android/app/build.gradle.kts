@@ -27,7 +27,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.goride.rider"
+        applicationId = "com.goride.rider.app"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode

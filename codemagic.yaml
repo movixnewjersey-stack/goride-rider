@@ -184,7 +184,7 @@ workflows:
       flutter: stable
       java: 17
       vars:
-        PACKAGE_NAME: "com.goride.rider"
+        PACKAGE_NAME: "com.goride.rider.app"
         REQUIRE_RELEASE_SIGNING: "true"
     scripts:
       - name: Versiones de herramientas y commit
@@ -203,7 +203,7 @@ workflows:
           d = json.load(open("android/app/google-services.json"))
           pk = [c["client_info"]["android_client_info"]["package_name"] for c in d["client"]]
           print("project_id:", d["project_info"]["project_id"], "| paquetes:", pk)
-          if "com.goride.rider" not in pk:
+          if "com.goride.rider.app" not in pk:
               sys.exit("ERROR: el google-services.json no es de com.goride.rider")
           PY
 
