@@ -50,27 +50,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       return;
     }
     _locationAsked = true;
-    final go = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Usar tu ubicación'),
-        content: const Text(
-          'GoRide usa tu ubicación para llenar el punto de recogida y mostrarte en el mapa. '
-          'Solo se usa mientras la app está abierta. Si prefieres, puedes escribir la dirección.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Ahora no')),
-          FilledButton(
-            style: FilledButton.styleFrom(minimumSize: const Size(0, 44)),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Continuar'),
-          ),
-        ],
-      ),
-    );
-    if (go == true) {
-      await _locate();
-    }
+    // Directriz 5.1.1(iv) de Apple: no se muestra ningún aviso propio que el usuario pueda
+    // posponer antes del permiso. Se pide directamente el permiso del sistema (el motivo está en
+    // NSLocationWhenInUseUsageDescription) y, si lo niega, se ofrece escribir la dirección o abrir Ajustes.
+    await _locate();
   }
 
   Future<void> _locate() async {
