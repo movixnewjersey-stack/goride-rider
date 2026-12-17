@@ -30,6 +30,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   bool _locating = false;
   bool _locationGranted = false;
   String? _locationNotice;
+  bool _offerSettings = false;
   double? _biasLat;
   double? _biasLng;
 
@@ -52,17 +53,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     _locationAsked = true;
     // Directriz 5.1.1(iv) de Apple: no se muestra ningún aviso propio que el usuario pueda
     // posponer antes del permiso. Se pide directamente el permiso del sistema (el motivo está en
-    // NSLocationWhenInUseUsageDescription) y, si lo niega, se ofrece escribir la dirección o abrir Ajustes.
+    // NSLocationWhenInUseUsageDescription). Si lo niega, solo se invita a escribir la dirección:
+    // no se le pide cambiar de opinión ni se le envía a Ajustes de inmediato.
     await _locate();
   }
 
-  Future<void> _locate() async {
+  /// [userInitiated] es true solo cuando la persona toca el botón «Usar mi ubicación».
+  Future<void> _locate({bool userInitiated = false}) async {
     if (_locating) {
       return;
     }
     setState(() {
       _locating = true;
       _locationNotice = null;
+      _offerSettings = false;
     });
     final result = await ref.read(locationServiceProvider).current();
     if (!mounted) {
@@ -85,11 +89,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           }
         }
       case LocationOutcome.denied:
-        _locationNotice = 'Sin permiso de ubicación. Escribe la dirección de recogida.';
+        _locationNotice = 'Escribe la dirección de recogida para continuar.';
       case LocationOutcome.deniedForever:
-        _locationNotice = 'El permiso de ubicación está bloqueado. Puedes activarlo en Ajustes o escribir la dirección.';
+        if (userInitiated) {
+          _locationNotice = 'GoRide no tiene acceso a tu ubicación. Si quieres usarla, puedes activarla en Ajustes.';
+          _offerSettings = true;
+        } else {
+          _locationNotice = 'Escribe la dirección de recogida para continuar.';
+        }
       case LocationOutcome.serviceDisabled:
-        _locationNotice = 'La ubicación del teléfono está apagada. Actívala o escribe la dirección.';
+        _locationNotice = 'Escribe la dirección de recogida para continuar.';
       case LocationOutcome.unavailable:
         _locationNotice = 'No pudimos obtener tu ubicación. Escribe la dirección de recogida.';
     }
@@ -223,8 +232,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               recoverError: active.recoverError,
               locationNotice: _locationNotice,
               locating: _locating,
+              offerSettings: _offerSettings,
               onRetryRecover: () => ref.read(activeTripControllerProvider.notifier).recover(),
-              onLocate: _locate,
+              onLocate: () => _locate(userInitiated: true),
               onOpenSettings: () => ref.read(locationServiceProvider).openAppSettings(),
               onPickPickup: () => _pickPlace(pickup: true),
               onPickDropoff: () => _pickPlace(pickup: false),
@@ -251,6 +261,7 @@ class _Panel extends ConsumerWidget {
     required this.recoverError,
     required this.locationNotice,
     required this.locating,
+    required this.offerSettings,
     required this.onRetryRecover,
     required this.onLocate,
     required this.onOpenSettings,
@@ -263,6 +274,7 @@ class _Panel extends ConsumerWidget {
   final String? recoverError;
   final String? locationNotice;
   final bool locating;
+  final bool offerSettings;
   final VoidCallback onRetryRecover;
   final VoidCallback onLocate;
   final VoidCallback onOpenSettings;
@@ -303,7 +315,7 @@ class _Panel extends ConsumerWidget {
                 _Banner(
                   text: locationNotice!,
                   color: theme.colorScheme.secondaryContainer,
-                  action: TextButton(onPressed: onOpenSettings, child: const Text('Ajustes')),
+                  action: offerSettings ? TextButton(onPressed: onOpenSettings, child: const Text('Ajustes')) : null,
                 ),
               _PlaceField(
                 key: const Key('pickup_field'),
